@@ -38,7 +38,9 @@ interface EnergyBalanceChartProps {
   onSelectDate?: (date: Date) => void;
 }
 
-export type BalanceTimeframe = '7d' | '14d' | '30d';
+export type BalanceTimeframe = '7d' | '14d' | '30d' | 'all';
+
+const getLocalDateKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
 export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
   history,
@@ -50,31 +52,67 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
   const [timeframe, setTimeframe] = useState<BalanceTimeframe>('7d');
   const [showInfoModal, setShowInfoModal] = useState(false);
 
-  const numDays = timeframe === '7d' ? 7 : timeframe === '14d' ? 14 : 30;
-  const timeframeLabel = timeframe === '7d' ? '7 วันที่ผ่านมา' : timeframe === '14d' ? '14 วันที่ผ่านมา' : '1 เดือนที่ผ่านมา';
-
-  // Generate completed days window (excluding today)
+  // Build day list & cumulative energy balance using O(N) history grouping
   const chartData = useMemo(() => {
-    const pastDays = Array.from({ length: numDays }).map((_, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() - (numDays - i));
-      return d;
-    });
+    const historyByDay = new Map<string, number>();
+    const hasLoggedByDay = new Set<string>();
+    let earliestTimestamp: number | null = null;
+    const minValidTimestamp = new Date(2020, 0, 1).getTime();
 
+    for (const item of history || []) {
+      const ts = Number(item?.date);
+      if (!Number.isFinite(ts) || ts < minValidTimestamp) continue;
+      const itemDate = new Date(ts);
+      const key = getLocalDateKey(itemDate);
+      historyByDay.set(key, (historyByDay.get(key) || 0) + (item.calories || 0));
+      hasLoggedByDay.add(key);
+      if (earliestTimestamp === null || ts < earliestTimestamp) {
+        earliestTimestamp = ts;
+      }
+    }
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let pastDays: Date[] = [];
+
+    if (timeframe === 'all') {
+      if (earliestTimestamp !== null) {
+        const earliestDate = new Date(earliestTimestamp);
+        const startDay = new Date(earliestDate.getFullYear(), earliestDate.getMonth(), earliestDate.getDate());
+        const yesterday = new Date(todayStart);
+        yesterday.setDate(yesterday.getDate() - 1);
+
+        // Include full completed days up to yesterday; if user only has today's logs, include today
+        const endDay = startDay >= todayStart ? todayStart : yesterday;
+        const totalSpan = Math.max(1, Math.round((endDay.getTime() - startDay.getTime()) / (24 * 60 * 60 * 1000)) + 1);
+        pastDays = Array.from({ length: totalSpan }).map((_, i) => {
+          const d = new Date(startDay);
+          d.setDate(d.getDate() + i);
+          return d;
+        });
+      } else {
+        pastDays = Array.from({ length: 7 }).map((_, i) => {
+          const d = new Date(todayStart);
+          d.setDate(d.getDate() - (7 - i));
+          return d;
+        });
+      }
+    } else {
+      const fixedDays = timeframe === '7d' ? 7 : timeframe === '14d' ? 14 : 30;
+      pastDays = Array.from({ length: fixedDays }).map((_, i) => {
+        const d = new Date(todayStart);
+        d.setDate(d.getDate() - (fixedDays - i));
+        return d;
+      });
+    }
+
+    const totalDays = pastDays.length;
     let runningAccumulated = 0;
 
     return pastDays.map((date, index) => {
-      const dayHistory = history.filter(item => {
-        const itemDate = new Date(item.date);
-        return (
-          itemDate.getFullYear() === date.getFullYear() &&
-          itemDate.getMonth() === date.getMonth() &&
-          itemDate.getDate() === date.getDate()
-        );
-      });
-
-      const intakeCalories = dayHistory.reduce((sum, item) => sum + (item.calories || 0), 0);
-      const hasLogged = dayHistory.length > 0;
+      const key = getLocalDateKey(date);
+      const intakeCalories = historyByDay.get(key) || 0;
+      const hasLogged = hasLoggedByDay.has(key);
 
       const netBalance = intakeCalories - tdee;
       runningAccumulated += netBalance;
@@ -84,13 +122,17 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
       const isBalanced = netBalance === 0;
 
       const dayOfWeek = date.toLocaleDateString('th-TH', { weekday: 'short' }).replace('.', '');
-      const dayDateFormatted = date.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+      const dayDateFormatted = date.toLocaleDateString('th-TH', {
+        day: 'numeric',
+        month: 'short',
+        ...(timeframe === 'all' ? { year: '2-digit' } : {})
+      });
       
       // X-axis label based on timeframe
       let name = dayOfWeek;
-      if (numDays === 14) {
+      if (totalDays > 7 && totalDays <= 14) {
         name = `${date.getDate()} ${date.toLocaleDateString('th-TH', { month: 'short' })}`;
-      } else if (numDays === 30) {
+      } else if (totalDays > 14) {
         name = `${date.getDate()}/${date.getMonth() + 1}`;
       }
 
@@ -113,7 +155,17 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
         barColor: isDeficit ? '#10B981' : isSurplus ? '#F43F5E' : '#6B7280',
       };
     });
-  }, [history, tdee, numDays]);
+  }, [history, tdee, timeframe]);
+
+  const numDays = chartData.length || 1;
+  const timeframeLabel =
+    timeframe === '7d'
+      ? '7 วันที่ผ่านมา'
+      : timeframe === '14d'
+        ? '14 วันที่ผ่านมา'
+        : timeframe === '30d'
+          ? '30 วันที่ผ่านมา'
+          : `ตั้งแต่ต้น (${numDays} วัน)`;
 
   // Summary Metrics calculations
   const periodAccumulated = chartData.length > 0 ? chartData[chartData.length - 1].accumulated : 0;
@@ -128,8 +180,8 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
   const deficitDaysCount = chartData.filter(d => d.netBalance < 0 && d.hasLogged).length;
 
   // Chart responsiveness configurations
-  const xInterval = numDays === 7 ? 0 : numDays === 14 ? 1 : 4;
-  const barMaxSize = numDays === 7 ? 26 : numDays === 14 ? 16 : 8;
+  const xInterval = numDays <= 7 ? 0 : numDays <= 14 ? 1 : numDays <= 31 ? 4 : Math.max(1, Math.floor(numDays / 6) - 1);
+  const barMaxSize = numDays <= 7 ? 26 : numDays <= 14 ? 16 : numDays <= 31 ? 8 : numDays <= 90 ? 4 : 2;
 
   return (
     <div id="energy-balance-insights-card" className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-xs border border-neutral-100 space-y-4">
@@ -149,37 +201,27 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
           </p>
         </div>
 
-        {/* Action Controls: Timeframe (7 วัน / 14 วัน / 1 เดือน) & Chart Mode */}
+        {/* Action Controls: Timeframe (7 วัน / 14 วัน / 30 วัน / ตั้งแต่ต้น) & Chart Mode */}
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {/* Timeframe Selector */}
-          <div className="flex bg-neutral-100 p-0.5 rounded-xl text-xs font-bold text-neutral-600">
-            <button
-              type="button"
-              onClick={() => setTimeframe('7d')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                timeframe === '7d' ? 'bg-white text-orange-600 shadow-2xs font-black' : 'hover:text-neutral-900'
-              }`}
-            >
-              7 วัน
-            </button>
-            <button
-              type="button"
-              onClick={() => setTimeframe('14d')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                timeframe === '14d' ? 'bg-white text-orange-600 shadow-2xs font-black' : 'hover:text-neutral-900'
-              }`}
-            >
-              14 วัน
-            </button>
-            <button
-              type="button"
-              onClick={() => setTimeframe('30d')}
-              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                timeframe === '30d' ? 'bg-white text-orange-600 shadow-2xs font-black' : 'hover:text-neutral-900'
-              }`}
-            >
-              1 เดือน
-            </button>
+          <div className="flex bg-neutral-100 p-0.5 rounded-xl text-[11px] sm:text-xs font-bold text-neutral-600">
+            {[
+              { id: '7d' as BalanceTimeframe, label: '7 วัน' },
+              { id: '14d' as BalanceTimeframe, label: '14 วัน' },
+              { id: '30d' as BalanceTimeframe, label: '30 วัน' },
+              { id: 'all' as BalanceTimeframe, label: 'ตั้งแต่ต้น' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTimeframe(item.id)}
+                className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                  timeframe === item.id ? 'bg-white text-orange-600 shadow-2xs font-black' : 'hover:text-neutral-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
 
           {/* Mode Selector */}
@@ -438,7 +480,7 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
                 dataKey="accumulated" 
                 stroke="#2563EB" 
                 strokeWidth={2.5} 
-                dot={{ r: numDays > 14 ? 1.5 : 3, fill: '#2563EB', strokeWidth: 1.5, stroke: '#FFFFFF' }}
+                dot={numDays > 35 ? false : { r: numDays > 14 ? 1.5 : 3, fill: '#2563EB', strokeWidth: 1.5, stroke: '#FFFFFF' }}
                 activeDot={{ r: 5, fill: '#1D4ED8' }}
               />
             </ComposedChart>
@@ -538,7 +580,7 @@ export const EnergyBalanceChart: React.FC<EnergyBalanceChartProps> = ({
                 dataKey="accumulated" 
                 stroke="#2563EB" 
                 strokeWidth={2.5} 
-                dot={{ r: numDays > 14 ? 2 : 4, fill: '#2563EB', strokeWidth: 1.5, stroke: '#FFFFFF' }}
+                dot={numDays > 35 ? false : { r: numDays > 14 ? 2 : 4, fill: '#2563EB', strokeWidth: 1.5, stroke: '#FFFFFF' }}
                 activeDot={{ r: 6, fill: '#1D4ED8' }}
               />
             </ComposedChart>

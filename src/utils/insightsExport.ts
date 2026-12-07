@@ -14,7 +14,7 @@ export interface ExportInsightsParams {
   sodiumGoal: number;
   weeklyData: any[];
   monthlyData: any[];
-  chartTimeframe: 'weekly' | 'monthly' | '7d' | '14d' | '30d';
+  chartTimeframe: 'weekly' | 'monthly' | '7d' | '14d' | '30d' | 'all';
   macroDistributionData: {
     name: string;
     label: string;

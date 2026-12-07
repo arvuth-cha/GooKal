@@ -1497,49 +1497,137 @@ export default function App() {
     return d.toISOString().split('T')[0];
   };
   const displayDate = selectedDate;
-  const [chartTimeframe, setChartTimeframe] = useState<'7d' | '14d' | '30d'>('7d');
+  const [chartTimeframe, setChartTimeframe] = useState<'7d' | '14d' | '30d' | 'all'>('7d');
+  const [macroTimeframe, setMacroTimeframe] = useState<'7d' | '14d' | '30d' | 'all'>('7d');
+  const [proteinTimeframe, setProteinTimeframe] = useState<'7d' | '14d' | '30d' | 'all'>('7d');
 
-  const past7Days = Array.from({ length: 7 }).map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - i));
-    return d;
-  });
+  const { past7Days, weeklyData, biweeklyData, monthlyData, allTimeData } = useMemo(() => {
+    const getLocalDateKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const grouped = new Map<string, { calories: number; fatGrams: number; proteinGrams: number; carbsGrams: number }>();
+    let earliestTimestamp: number | null = null;
+    const minValidTimestamp = new Date(2020, 0, 1).getTime();
 
-  const past14Days = Array.from({ length: 14 }).map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (13 - i));
-    return d;
-  });
+    for (const item of history || []) {
+      const ts = Number(item?.date);
+      if (!Number.isFinite(ts) || ts < minValidTimestamp) continue;
+      const d = new Date(ts);
+      const key = getLocalDateKey(d);
+      const prev = grouped.get(key) || { calories: 0, fatGrams: 0, proteinGrams: 0, carbsGrams: 0 };
+      grouped.set(key, {
+        calories: prev.calories + (item?.calories || 0),
+        fatGrams: prev.fatGrams + (item?.fatGrams || 0),
+        proteinGrams: prev.proteinGrams + (item?.proteinGrams || 0),
+        carbsGrams: prev.carbsGrams + (item?.carbsGrams || 0),
+      });
+      if (earliestTimestamp === null || ts < earliestTimestamp) {
+        earliestTimestamp = ts;
+      }
+    }
 
-  const past30Days = Array.from({ length: 30 }).map((_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (29 - i));
-    return d;
-  });
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  const mapHistoryToDayData = (date: Date, showDate = false) => {
-    const dayHistory = (history || []).filter(item => isSameDay(new Date(item.date), date));
-    const calories = dayHistory.reduce((sum, item) => sum + (item?.calories || 0), 0);
-    const fatGrams = dayHistory.reduce((sum, item) => sum + (item?.fatGrams || 0), 0);
-    const proteinGrams = dayHistory.reduce((sum, item) => sum + (item?.proteinGrams || 0), 0);
-    const carbsGrams = dayHistory.reduce((sum, item) => sum + (item?.carbsGrams || 0), 0);
-    
-    return {
-      name: showDate 
-        ? `${date.getDate()}/${date.getMonth() + 1}`
-        : date?.toLocaleDateString('th-TH', { weekday: 'short' }).replace('.', ''),
-      calories,
-      fatCals: fatGrams * 9,
-      proteinCals: proteinGrams * 4,
-      carbsCals: carbsGrams * 4,
-      proteinGrams: proteinGrams,
-      fullDate: date,
+    const buildRange = (numDays: number) =>
+      Array.from({ length: numDays }).map((_, i) => {
+        const d = new Date(todayStart);
+        d.setDate(d.getDate() - (numDays - 1 - i));
+        return d;
+      });
+
+    const mapDay = (date: Date, showDate = false) => {
+      const stats = grouped.get(getLocalDateKey(date)) || { calories: 0, fatGrams: 0, proteinGrams: 0, carbsGrams: 0 };
+      return {
+        name: showDate
+          ? `${date.getDate()}/${date.getMonth() + 1}`
+          : date.toLocaleDateString('th-TH', { weekday: 'short' }).replace('.', ''),
+        calories: stats.calories,
+        fatCals: stats.fatGrams * 9,
+        proteinCals: stats.proteinGrams * 4,
+        carbsCals: stats.carbsGrams * 4,
+        proteinGrams: stats.proteinGrams,
+        fullDate: date,
+      };
     };
+
+    const past7 = buildRange(7);
+    const weekly = past7.map(d => mapDay(d, false));
+    const biweekly = buildRange(14).map(d => mapDay(d, true));
+    const monthly = buildRange(30).map(d => mapDay(d, true));
+
+    let allTime = weekly;
+    if (earliestTimestamp !== null) {
+      const earliestDate = new Date(earliestTimestamp);
+      const startDay = new Date(earliestDate.getFullYear(), earliestDate.getMonth(), earliestDate.getDate());
+      const clampedStart = startDay > todayStart ? todayStart : startDay;
+      const totalSpan = Math.max(1, Math.round((todayStart.getTime() - clampedStart.getTime()) / (24 * 60 * 60 * 1000)) + 1);
+      allTime = Array.from({ length: totalSpan }).map((_, i) => {
+        const d = new Date(clampedStart);
+        d.setDate(d.getDate() + i);
+        return mapDay(d, totalSpan > 7);
+      });
+    }
+
+    return {
+      past7Days: past7,
+      weeklyData: weekly,
+      biweeklyData: biweekly,
+      monthlyData: monthly,
+      allTimeData: allTime,
+    };
+  }, [history]);
+
+  const getDatasetForTimeframe = (tf: '7d' | '14d' | '30d' | 'all') =>
+    tf === '7d' ? weeklyData : tf === '14d' ? biweeklyData : tf === '30d' ? monthlyData : allTimeData;
+
+  const getInsightTimeframeLabel = (tf: '7d' | '14d' | '30d' | 'all') =>
+    tf === '7d'
+      ? '7 วันที่ผ่านมา'
+      : tf === '14d'
+        ? '14 วันที่ผ่านมา'
+        : tf === '30d'
+          ? '30 วันที่ผ่านมา'
+          : `ตั้งแต่ต้นจนปัจจุบัน (${allTimeData.length} วัน)`;
+
+  const getChartXInterval = (len: number) => {
+    if (len <= 7) return 0;
+    if (len <= 14) return 1;
+    if (len <= 31) return 4;
+    return Math.max(1, Math.floor(len / 6) - 1);
   };
 
-  const weeklyData = past7Days.map(d => mapHistoryToDayData(d, false));
-  const biweeklyData = past14Days.map(d => mapHistoryToDayData(d, true));
-  const monthlyData = past30Days.map(d => mapHistoryToDayData(d, true));
+  const getChartBarMaxSize = (len: number) => {
+    if (len <= 7) return 24;
+    if (len <= 14) return 14;
+    if (len <= 31) return 8;
+    if (len <= 90) return 4;
+    return 2;
+  };
+
+  const renderInsightTimeframeTabs = (
+    active: '7d' | '14d' | '30d' | 'all',
+    onSelect: (tf: '7d' | '14d' | '30d' | 'all') => void,
+    marginClass = 'mb-5'
+  ) => (
+    <div className={`flex bg-neutral-100/70 p-1 rounded-2xl ${marginClass}`}>
+      {([
+        { id: '7d', label: '7 วัน' },
+        { id: '14d', label: '14 วัน' },
+        { id: '30d', label: '30 วัน' },
+        { id: 'all', label: 'ตั้งแต่ต้น' },
+      ] as const).map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => onSelect(item.id)}
+          className={`flex-1 py-1.5 px-1 text-[11px] sm:text-xs font-bold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+            active === item.id ? 'bg-white shadow-2xs text-orange-600 font-black' : 'text-neutral-500 hover:text-neutral-900'
+          }`}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
 
   const displayHistory = (history || []).filter(item => isSameDay(new Date(item.date), displayDate));
   const totalCaloriesDisplay = displayHistory.reduce((sum, item) => sum + (item.calories || 0), 0);
@@ -2260,10 +2348,13 @@ export default function App() {
   };
 
   // Macro calorie distribution for insights and export
-  const currentInsightDataset = chartTimeframe === '7d' ? weeklyData : chartTimeframe === '14d' ? biweeklyData : monthlyData;
-  const totalCarbsCals = currentInsightDataset.reduce((sum, item) => sum + (item.carbsCals || 0), 0);
-  const totalProteinCals = currentInsightDataset.reduce((sum, item) => sum + (item.proteinCals || 0), 0);
-  const totalFatCals = currentInsightDataset.reduce((sum, item) => sum + (item.fatCals || 0), 0);
+  const currentInsightDataset = getDatasetForTimeframe(chartTimeframe);
+  const macroInsightDataset = getDatasetForTimeframe(macroTimeframe);
+  const proteinInsightDataset = getDatasetForTimeframe(proteinTimeframe);
+
+  const totalCarbsCals = macroInsightDataset.reduce((sum, item) => sum + (item.carbsCals || 0), 0);
+  const totalProteinCals = macroInsightDataset.reduce((sum, item) => sum + (item.proteinCals || 0), 0);
+  const totalFatCals = macroInsightDataset.reduce((sum, item) => sum + (item.fatCals || 0), 0);
   const totalMacroCals = totalCarbsCals + totalProteinCals + totalFatCals;
 
   const carbsPct = totalMacroCals > 0 ? Math.round((totalCarbsCals / totalMacroCals) * 100) : 0;
@@ -4613,7 +4704,7 @@ export default function App() {
                 <div className="flex justify-between items-center mb-6">
                   <div>
                     <h3 className="font-bold text-neutral-900 text-lg tracking-tight">แคลอรีที่ได้รับ</h3>
-                    <p className="text-xs text-neutral-400 font-medium mt-0.5">เปรียบเทียบกับเป้าหมาย {dailyGoal} kcal</p>
+                    <p className="text-xs text-neutral-400 font-medium mt-0.5">เปรียบเทียบกับเป้าหมาย {dailyGoal} kcal • {getInsightTimeframeLabel(chartTimeframe)}</p>
                   </div>
                   <button 
                     type="button" 
@@ -4659,26 +4750,7 @@ export default function App() {
                 <div className="flex items-center justify-between mb-2">
                   <p className="text-[11px] text-neutral-400 font-medium">แตะที่แท่งกราฟเพื่อดูเมนูของวันนั้น</p>
                 </div>
-                <div className="flex bg-neutral-100/70 p-1 rounded-2xl mb-6">
-                  <button type="button" 
-                    onClick={() => setChartTimeframe('7d')} 
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${chartTimeframe === '7d' ? 'bg-white shadow-2xs text-orange-600 font-black' : 'text-neutral-500 hover:text-neutral-900'}`}
-                  >
-                    7 วัน
-                  </button>
-                  <button type="button" 
-                    onClick={() => setChartTimeframe('14d')} 
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${chartTimeframe === '14d' ? 'bg-white shadow-2xs text-orange-600 font-black' : 'text-neutral-500 hover:text-neutral-900'}`}
-                  >
-                    14 วัน
-                  </button>
-                  <button type="button" 
-                    onClick={() => setChartTimeframe('30d')} 
-                    className={`flex-1 py-1.5 text-xs font-bold rounded-xl transition-all cursor-pointer ${chartTimeframe === '30d' ? 'bg-white shadow-2xs text-orange-600 font-black' : 'text-neutral-500 hover:text-neutral-900'}`}
-                  >
-                    1 เดือน
-                  </button>
-                </div>
+                {renderInsightTimeframeTabs(chartTimeframe, setChartTimeframe, 'mb-6')}
 
                 <div className="h-60 w-full relative">
                   <ResponsiveContainer width="100%" height="100%">
@@ -4694,7 +4766,7 @@ export default function App() {
                       className="cursor-pointer"
                     >
                       <CartesianGrid strokeDasharray="5 5" vertical={false} stroke="#e5e5e5" />
-                      <XAxis dataKey="name" interval={chartTimeframe === '7d' ? 0 : chartTimeframe === '14d' ? 1 : 4} 
+                      <XAxis dataKey="name" interval={getChartXInterval(currentInsightDataset.length)} 
                         axisLine={false} 
                         tickLine={false} 
                         tick={{ fontSize: 11, fill: '#737373', fontWeight: 'bold' }} 
@@ -4711,6 +4783,7 @@ export default function App() {
                       <Tooltip 
                         cursor={{ fill: '#f9fafb' }}
                         contentStyle={{ borderRadius: '16px', border: '1px solid #f5f5f5', boxShadow: '0 4px 20px -2px rgb(0 0 0 / 0.1)', padding: '12px' }}
+                        labelFormatter={(label, payload) => payload?.[0]?.payload?.fullDate ? formatFullThaiDate(payload[0].payload.fullDate) : label}
                         formatter={(value, name) => {
                           if (name === 'calories') return null;
                           const labels: any = {
@@ -4725,9 +4798,9 @@ export default function App() {
                       />
                       <ReferenceLine y={dailyGoal} stroke="#ea580c" strokeWidth={2} />
                       
-                      <Bar dataKey="fatCals" stackId="a" fill="#FBBF24" radius={[0, 0, 6, 6]} maxBarSize={chartTimeframe === '7d' ? 24 : chartTimeframe === '14d' ? 14 : 7} />
-                      <Bar dataKey="proteinCals" stackId="a" fill="#3B82F6" maxBarSize={chartTimeframe === '7d' ? 24 : chartTimeframe === '14d' ? 14 : 7} />
-                      <Bar dataKey="carbsCals" stackId="a" fill="#22C55E" radius={[6, 6, 0, 0]} maxBarSize={chartTimeframe === '7d' ? 24 : chartTimeframe === '14d' ? 14 : 7} />
+                      <Bar dataKey="fatCals" stackId="a" fill="#FBBF24" radius={[0, 0, 6, 6]} maxBarSize={getChartBarMaxSize(currentInsightDataset.length)} />
+                      <Bar dataKey="proteinCals" stackId="a" fill="#3B82F6" maxBarSize={getChartBarMaxSize(currentInsightDataset.length)} />
+                      <Bar dataKey="carbsCals" stackId="a" fill="#22C55E" radius={[6, 6, 0, 0]} maxBarSize={getChartBarMaxSize(currentInsightDataset.length)} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -4739,7 +4812,7 @@ export default function App() {
                   <div>
                     <h3 className="font-bold text-neutral-900 text-lg tracking-tight">สัดส่วนพลังงานจากสารอาหาร</h3>
                     <p className="text-xs text-neutral-500 font-medium mt-0.5">
-                      {chartTimeframe === '7d' ? 'ภาพรวม 7 วันที่ผ่านมา' : chartTimeframe === '14d' ? 'ภาพรวม 14 วันที่ผ่านมา' : 'ภาพรวม 1 เดือนที่ผ่านมา'}
+                      ภาพรวม {getInsightTimeframeLabel(macroTimeframe)}
                     </p>
                   </div>
                   <button 
@@ -4755,6 +4828,8 @@ export default function App() {
                     <span>ส่งออก</span>
                   </button>
                 </div>
+
+                {renderInsightTimeframeTabs(macroTimeframe, setMacroTimeframe, 'mb-4')}
 
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-6 my-2">
                   {/* Doughnut Chart */}
@@ -4826,10 +4901,10 @@ export default function App() {
 
               {/* Card 3: Protein intake */}
               <div className="bg-white rounded-[2rem] p-6 shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-neutral-100/80">
-                <div className="flex justify-between items-center mb-6">
+                <div className="flex justify-between items-center mb-4">
                   <div>
                     <h3 className="font-bold text-neutral-900 text-lg tracking-tight">โปรตีนที่ได้รับ</h3>
-                    <p className="text-xs text-neutral-400 font-medium mt-0.5">เป้าหมาย {proteinGoal} กรัม/วัน</p>
+                    <p className="text-xs text-neutral-400 font-medium mt-0.5">เป้าหมาย {proteinGoal} กรัม/วัน • {getInsightTimeframeLabel(proteinTimeframe)}</p>
                   </div>
                   <button 
                     type="button" 
@@ -4845,22 +4920,24 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="mb-6">
+                <div className="mb-4">
                   <div className="flex items-baseline gap-2">
                     <span className="text-4xl font-black text-neutral-900 tracking-tight">
                       {(
-                        currentInsightDataset.reduce((acc, curr) => acc + (curr.proteinGrams || 0), 0) / 
-                        (currentInsightDataset.filter(d => (d.proteinGrams || 0) > 0).length || 1)
+                        proteinInsightDataset.reduce((acc, curr) => acc + (curr.proteinGrams || 0), 0) / 
+                        (proteinInsightDataset.filter(d => (d.proteinGrams || 0) > 0).length || 1)
                       ).toLocaleString('th-TH', { maximumFractionDigits: 0 })}
                     </span>
                     <span className="text-sm font-bold text-neutral-500">กรัมเฉลี่ยต่อวัน</span>
                   </div>
                 </div>
 
+                {renderInsightTimeframeTabs(proteinTimeframe, setProteinTimeframe, 'mb-5')}
+
                 <div className="h-60 w-full relative">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart 
-                      data={currentInsightDataset} 
+                      data={proteinInsightDataset} 
                       margin={{ top: 10, right: 0, left: -25, bottom: 0 }}
                       onClick={(data: any) => {
                         if (data && data.activePayload && data.activePayload.length > 0) {
@@ -4871,7 +4948,7 @@ export default function App() {
                       className="cursor-pointer"
                     >
                       <CartesianGrid strokeDasharray="5 5" vertical={false} stroke="#e5e5e5" />
-                      <XAxis dataKey="name" interval={chartTimeframe === '7d' ? 0 : chartTimeframe === '14d' ? 1 : 4} 
+                      <XAxis dataKey="name" interval={getChartXInterval(proteinInsightDataset.length)} 
                         axisLine={false} 
                         tickLine={false} 
                         tick={{ fontSize: 11, fill: '#737373', fontWeight: 'bold' }} 
@@ -4888,6 +4965,7 @@ export default function App() {
                       <Tooltip 
                         cursor={{ fill: '#f9fafb' }}
                         contentStyle={{ borderRadius: '16px', border: '1px solid #f5f5f5', boxShadow: '0 4px 20px -2px rgb(0 0 0 / 0.1)', padding: '12px' }}
+                        labelFormatter={(label, payload) => payload?.[0]?.payload?.fullDate ? formatFullThaiDate(payload[0].payload.fullDate) : label}
                         formatter={(value, name) => {
                           return [`${value} g`, 'โปรตีน'];
                         }}
@@ -4896,7 +4974,7 @@ export default function App() {
                       />
                       <ReferenceLine y={proteinGoal} stroke="#3B82F6" strokeWidth={2} strokeDasharray="5 5" />
                       
-                      <Bar dataKey="proteinGrams" fill="#3B82F6" radius={[6, 6, 0, 0]} maxBarSize={chartTimeframe === '7d' ? 24 : chartTimeframe === '14d' ? 14 : 7} />
+                      <Bar dataKey="proteinGrams" fill="#3B82F6" radius={[6, 6, 0, 0]} maxBarSize={getChartBarMaxSize(proteinInsightDataset.length)} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
