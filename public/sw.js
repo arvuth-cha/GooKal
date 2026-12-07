@@ -1,5 +1,5 @@
-const CACHE_NAME = 'gookal-cache-v9';
-const DYNAMIC_CACHE_NAME = 'gookal-dynamic-v9';
+const CACHE_NAME = 'gookal-cache-v10';
+const DYNAMIC_CACHE_NAME = 'gookal-dynamic-v10';
 
 // Listen for messages from client (e.g., skip waiting)
 self.addEventListener('message', (event) => {

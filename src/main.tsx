@@ -4,6 +4,10 @@ import App from './App.tsx';
 import './index.css';
 import { registerServiceWorker } from './serviceWorkerRegistration';
 import { loadAccessibilitySettings, applyAccessibilityToDOM } from './utils/accessibilityService';
+import { purgeLegacyLocalStorageBeforeCutoff } from './utils/dataCutoffCleanup';
+
+// Purge any cached records dated before 2026-10-02 before hydrating app state
+purgeLegacyLocalStorageBeforeCutoff();
 
 // Initialize Accessibility & Theme on startup
 applyAccessibilityToDOM(loadAccessibilitySettings());

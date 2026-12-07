@@ -667,9 +667,36 @@ async function startServer() {
 
   // User Cloud Data Storage & Realtime Cross-Device Sync API
   const USERS_DATA_DIR = path.resolve(process.cwd(), 'data', 'users');
+  const DATA_CUTOFF_TIMESTAMP = new Date('2026-10-02T00:00:00+07:00').getTime();
+  const isHistoryOnOrAfterCutoff = (item: any): boolean => {
+    if (!item || typeof item !== 'object') return false;
+    const ts = Number(item.date);
+    return Number.isFinite(ts) && ts >= DATA_CUTOFF_TIMESTAMP;
+  };
+
   try {
     if (!fs.existsSync(USERS_DATA_DIR)) {
       fs.mkdirSync(USERS_DATA_DIR, { recursive: true });
+    } else {
+      // Purge any records before 2026-10-02 from existing user JSON files on server boot
+      const files = fs.readdirSync(USERS_DATA_DIR).filter(f => f.endsWith('.json') && !f.includes('.backup.'));
+      for (const file of files) {
+        try {
+          const fp = path.join(USERS_DATA_DIR, file);
+          const parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+          if (parsed && Array.isArray(parsed.history)) {
+            const filtered = parsed.history.filter(isHistoryOnOrAfterCutoff);
+            if (filtered.length !== parsed.history.length) {
+              parsed.history = filtered;
+              parsed.lastUpdated = Date.now();
+              fs.writeFileSync(fp, JSON.stringify(parsed, null, 2), 'utf-8');
+              console.log(`[Startup Cleanup] Purged pre-2026-10-02 history from ${file} (${filtered.length} remaining)`);
+            }
+          }
+        } catch (cleanupErr) {
+          console.warn('[Startup Cleanup] Error cleaning user file:', file, cleanupErr);
+        }
+      }
     }
   } catch (err) {
     console.error('Failed to create users data directory:', err);
@@ -737,10 +764,12 @@ async function startServer() {
       }
 
       if (foundUserData) {
-        // Filter out any items in deletedIds tombstones
+        // Filter out any items in deletedIds tombstones and records before 2026-10-02
         const delSet = new Set(Array.isArray(foundUserData.deletedIds) ? foundUserData.deletedIds : []);
         if (Array.isArray(foundUserData.history)) {
-          foundUserData.history = foundUserData.history.filter((h: any) => h && h.id && !delSet.has(h.id));
+          foundUserData.history = foundUserData.history.filter(
+            (h: any) => h && h.id && !delSet.has(h.id) && isHistoryOnOrAfterCutoff(h)
+          );
         }
 
         // If queried by a different userId (e.g. Google GIS sub vs hash), write an alias file for instant next access
@@ -813,7 +842,7 @@ async function startServer() {
       // 1. Add existing history first
       if (existingData && Array.isArray(existingData.history)) {
         for (const item of existingData.history) {
-          if (item && item.id && !combinedDeleted.has(item.id)) {
+          if (item && item.id && !combinedDeleted.has(item.id) && isHistoryOnOrAfterCutoff(item)) {
             historyMap.set(item.id, item);
           }
         }
@@ -822,7 +851,7 @@ async function startServer() {
       // 2. Add incoming history (overwriting or adding new meals)
       if (Array.isArray(history)) {
         for (const item of history) {
-          if (item && item.id && !combinedDeleted.has(item.id)) {
+          if (item && item.id && !combinedDeleted.has(item.id) && isHistoryOnOrAfterCutoff(item)) {
             historyMap.set(item.id, item);
           }
         }

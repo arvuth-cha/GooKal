@@ -85,6 +85,7 @@ import {
 import { formatDateDMY, formatDateDMYShort, formatFullThaiDate } from './utils/dateUtils';
 import { GoogleUser, getCurrentUser, logoutUser, getScopedStorageKey, saveUserSession } from './services/authService';
 import { GoogleLoginModal } from './components/auth/GoogleLoginModal';
+import { isOnOrAfterCutoffTimestamp } from './utils/dataCutoffCleanup';
 
 
 interface AnalysisResult {
@@ -241,8 +242,10 @@ export default function App() {
     const deletedSet = getDeletedMealIds(effectiveUserId);
     newlyDeletedIds.forEach(id => deletedSet.add(id));
 
-    // Ensure no deleted items are kept
-    const filteredHistory = (newHistory || []).filter(item => item && item.id && !deletedSet.has(item.id));
+    // Ensure no deleted items or pre-2026-10-02 records are kept
+    const filteredHistory = (newHistory || []).filter(
+      item => item && item.id && !deletedSet.has(item.id) && isOnOrAfterCutoffTimestamp(item.date)
+    );
 
     // 1. First attempt: keep base64 images only for the 3 most recent meals to conserve localStorage quota
     let saved = false;
@@ -302,7 +305,7 @@ export default function App() {
   const updateAndPersistHistory = (newHistory: HistoryItem[]) => {
     const deletedSet = getDeletedMealIds(currentGoogleUser?.id);
     const sanitized = (newHistory || [])
-      .filter(item => item && item.id && !deletedSet.has(item.id))
+      .filter(item => item && item.id && !deletedSet.has(item.id) && isOnOrAfterCutoffTimestamp(item.date))
       .map((item, idx) => ({
         ...item,
         id: item.id || `item-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 7)}`,
@@ -436,9 +439,9 @@ export default function App() {
         localStorage.setItem(delKey, JSON.stringify(Array.from(combinedDelSet)));
 
         const serverHistory: HistoryItem[] = Array.isArray(result.data.history) 
-          ? result.data.history.filter((h: any) => h && h.id && !combinedDelSet.has(h.id))
+          ? result.data.history.filter((h: any) => h && h.id && !combinedDelSet.has(h.id) && isOnOrAfterCutoffTimestamp(h.date))
           : [];
-        const cleanLocal = localHistory.filter(h => h && h.id && !combinedDelSet.has(h.id));
+        const cleanLocal = localHistory.filter(h => h && h.id && !combinedDelSet.has(h.id) && isOnOrAfterCutoffTimestamp(h.date));
 
         // Union merge: All server meals + local meals
         const historyMap = new Map<string, HistoryItem>();
@@ -468,7 +471,7 @@ export default function App() {
           } catch {}
         }
       } else {
-        finalHistory = localHistory;
+        finalHistory = localHistory.filter(h => h && h.id && isOnOrAfterCutoffTimestamp(h.date));
         setHistory(finalHistory);
         persistHistorySafely(finalHistory, [], userToSync.id);
       }
@@ -609,7 +612,7 @@ export default function App() {
         if (Array.isArray(parsed)) {
           const delSet = getDeletedMealIds(currentGoogleUser?.id);
           const sanitized = parsed
-            .filter(item => item && item.id && !delSet.has(item.id))
+            .filter(item => item && item.id && !delSet.has(item.id) && isOnOrAfterCutoffTimestamp(item.date))
             .map((item, idx) => ({
               ...item,
               id: item.id || `item-legacy-${idx}-${Date.now()}`,
@@ -672,9 +675,9 @@ export default function App() {
             } catch (e) {}
 
             const serverHistory: HistoryItem[] = Array.isArray(serverData.history) 
-              ? serverData.history.filter((h: any) => h && h.id && !combinedDelSet.has(h.id))
+              ? serverData.history.filter((h: any) => h && h.id && !combinedDelSet.has(h.id) && isOnOrAfterCutoffTimestamp(h.date))
               : [];
-            const cleanLocal = currentLocal.filter(h => h && h.id && !combinedDelSet.has(h.id));
+            const cleanLocal = currentLocal.filter(h => h && h.id && !combinedDelSet.has(h.id) && isOnOrAfterCutoffTimestamp(h.date));
 
             // Union merge: All server meals + local meals
             const historyMap = new Map<string, HistoryItem>();
@@ -711,7 +714,8 @@ export default function App() {
             setLastCloudSyncTime(new Date());
           } else if (result && result.success && result.data === null) {
             if (savedHistory || savedProfile) {
-              const localHistoryParsed = savedHistory ? JSON.parse(savedHistory) : [];
+              const localHistoryParsed = (savedHistory ? JSON.parse(savedHistory) : [])
+                .filter((h: any) => h && h.id && isOnOrAfterCutoffTimestamp(h.date));
               if (localHistoryParsed.length > 0) {
                 const delKey = getScopedStorageKey('kalguru_deleted_meals_v1', currentGoogleUser.id);
                 let localDel: string[] = [];

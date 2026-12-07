@@ -575,9 +575,34 @@ async function startServer() {
     res.json({ status: "ok", timestamp: (/* @__PURE__ */ new Date()).toISOString() });
   });
   const USERS_DATA_DIR = import_path.default.resolve(process.cwd(), "data", "users");
+  const DATA_CUTOFF_TIMESTAMP = (/* @__PURE__ */ new Date("2026-10-02T00:00:00+07:00")).getTime();
+  const isHistoryOnOrAfterCutoff = (item) => {
+    if (!item || typeof item !== "object") return false;
+    const ts = Number(item.date);
+    return Number.isFinite(ts) && ts >= DATA_CUTOFF_TIMESTAMP;
+  };
   try {
     if (!import_fs.default.existsSync(USERS_DATA_DIR)) {
       import_fs.default.mkdirSync(USERS_DATA_DIR, { recursive: true });
+    } else {
+      const files = import_fs.default.readdirSync(USERS_DATA_DIR).filter((f) => f.endsWith(".json") && !f.includes(".backup."));
+      for (const file of files) {
+        try {
+          const fp = import_path.default.join(USERS_DATA_DIR, file);
+          const parsed = JSON.parse(import_fs.default.readFileSync(fp, "utf-8"));
+          if (parsed && Array.isArray(parsed.history)) {
+            const filtered = parsed.history.filter(isHistoryOnOrAfterCutoff);
+            if (filtered.length !== parsed.history.length) {
+              parsed.history = filtered;
+              parsed.lastUpdated = Date.now();
+              import_fs.default.writeFileSync(fp, JSON.stringify(parsed, null, 2), "utf-8");
+              console.log(`[Startup Cleanup] Purged pre-2026-10-02 history from ${file} (${filtered.length} remaining)`);
+            }
+          }
+        } catch (cleanupErr) {
+          console.warn("[Startup Cleanup] Error cleaning user file:", file, cleanupErr);
+        }
+      }
     }
   } catch (err) {
     console.error("Failed to create users data directory:", err);
@@ -639,7 +664,9 @@ async function startServer() {
       if (foundUserData) {
         const delSet = new Set(Array.isArray(foundUserData.deletedIds) ? foundUserData.deletedIds : []);
         if (Array.isArray(foundUserData.history)) {
-          foundUserData.history = foundUserData.history.filter((h) => h && h.id && !delSet.has(h.id));
+          foundUserData.history = foundUserData.history.filter(
+            (h) => h && h.id && !delSet.has(h.id) && isHistoryOnOrAfterCutoff(h)
+          );
         }
         if (userId) {
           const safeId = userId.replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -699,14 +726,14 @@ async function startServer() {
       const historyMap = /* @__PURE__ */ new Map();
       if (existingData && Array.isArray(existingData.history)) {
         for (const item of existingData.history) {
-          if (item && item.id && !combinedDeleted.has(item.id)) {
+          if (item && item.id && !combinedDeleted.has(item.id) && isHistoryOnOrAfterCutoff(item)) {
             historyMap.set(item.id, item);
           }
         }
       }
       if (Array.isArray(history)) {
         for (const item of history) {
-          if (item && item.id && !combinedDeleted.has(item.id)) {
+          if (item && item.id && !combinedDeleted.has(item.id) && isHistoryOnOrAfterCutoff(item)) {
             historyMap.set(item.id, item);
           }
         }
