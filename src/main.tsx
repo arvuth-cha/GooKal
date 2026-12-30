@@ -4,10 +4,11 @@ import App from './App.tsx';
 import './index.css';
 import { registerServiceWorker } from './serviceWorkerRegistration';
 import { loadAccessibilitySettings, applyAccessibilityToDOM } from './utils/accessibilityService';
-import { purgeLegacyLocalStorageBeforeCutoff } from './utils/dataCutoffCleanup';
+import { purgeLegacyLocalStorageBeforeCutoff, applyRequestedDayCopiesInLocalStorage } from './utils/dataCutoffCleanup';
 
-// Purge any cached records dated before 2026-10-02 before hydrating app state
+// Purge any cached records dated before 2026-10-02 and apply requested one-time day copies before hydrating app state
 purgeLegacyLocalStorageBeforeCutoff();
+applyRequestedDayCopiesInLocalStorage();
 
 // Initialize Accessibility & Theme on startup
 applyAccessibilityToDOM(loadAccessibilitySettings());

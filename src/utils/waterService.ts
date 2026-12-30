@@ -74,6 +74,22 @@ export const getWaterTotalMlForDate = (targetDateOrKey: Date | string): number =
   return logs.reduce((sum, log) => sum + (Number(log.amountMl) || 0), 0);
 };
 
+export const DEFAULT_QUICK_WATER_AMOUNTS = [250, 500, 600, 1000];
+
+const getTimestampForTargetDate = (targetDate: Date | string): number => {
+  if (typeof targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    const now = new Date();
+    const [y, m, d] = targetDate.split('-').map(Number);
+    return new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds()).getTime();
+  }
+  const d = new Date(targetDate);
+  const now = new Date();
+  if (getLocalDateKey(d) === getLocalDateKey(now)) {
+    return now.getTime();
+  }
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0).getTime();
+};
+
 /**
  * Add a new water intake entry
  */
@@ -82,7 +98,7 @@ export const addWaterLog = (amountMl: number, targetDate: Date = new Date()): Wa
   const newLog: WaterLog = {
     id: `water-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
     amountMl: Math.max(1, Math.round(amountMl)),
-    timestamp: Date.now(),
+    timestamp: getTimestampForTargetDate(targetDate),
     dateStr: targetKey
   };
 
@@ -140,18 +156,69 @@ export const clearWaterLogsForDate = (targetDateOrKey: Date | string): void => {
 };
 
 /**
+ * Directly set total water consumed (ml) for a specific date
+ */
+export const setWaterTotalMlForDate = (totalMl: number, targetDateOrKey: Date | string = new Date()): number => {
+  const targetKey = typeof targetDateOrKey === 'string'
+    ? targetDateOrKey
+    : getLocalDateKey(targetDateOrKey);
+  const validTotal = Math.max(0, Math.min(20000, Math.round(Number(totalMl) || 0)));
+
+  const currentLogs = getWaterLogs();
+  const remainingLogs = currentLogs.filter((log) => {
+    if (log.dateStr === targetKey) return false;
+    if (log.timestamp) {
+      const logDateKey = getLocalDateKey(new Date(log.timestamp));
+      if (logDateKey === targetKey) return false;
+    }
+    return true;
+  });
+
+  const updatedLogs = validTotal > 0
+    ? [
+        {
+          id: `water-manual-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          amountMl: validTotal,
+          timestamp: getTimestampForTargetDate(targetDateOrKey),
+          dateStr: targetKey,
+        },
+        ...remainingLogs,
+      ]
+    : remainingLogs;
+
+  try {
+    localStorage.setItem(WATER_STORAGE_KEY, JSON.stringify(updatedLogs));
+  } catch (e) {
+    console.error('Failed to set water total for date:', e);
+  }
+  notifyWaterUpdated();
+  return validTotal;
+};
+
+/**
  * Get daily water target configuration
  */
 export const getWaterGoal = (): WaterDailyGoal => {
-  const defaultGoal: WaterDailyGoal = { targetMl: 2500, bottleSizeMl: 500 };
+  const defaultGoal: WaterDailyGoal = {
+    targetMl: 2500,
+    bottleSizeMl: 500,
+    quickAmounts: [...DEFAULT_QUICK_WATER_AMOUNTS],
+  };
   if (typeof window === 'undefined') return defaultGoal;
   try {
     const raw = localStorage.getItem(WATER_GOAL_KEY);
     if (!raw) return defaultGoal;
     const parsed = JSON.parse(raw);
+    const parsedQuick = Array.isArray(parsed.quickAmounts) && parsed.quickAmounts.length === 4
+      ? parsed.quickAmounts.map((v: any, idx: number) => {
+          const n = Math.round(Number(v));
+          return Number.isFinite(n) && n >= 10 && n <= 5000 ? n : DEFAULT_QUICK_WATER_AMOUNTS[idx];
+        })
+      : [...DEFAULT_QUICK_WATER_AMOUNTS];
     return {
       targetMl: Math.max(500, Number(parsed.targetMl) || 2500),
-      bottleSizeMl: Math.max(100, Number(parsed.bottleSizeMl) || 500)
+      bottleSizeMl: Math.max(100, Number(parsed.bottleSizeMl) || 500),
+      quickAmounts: parsedQuick,
     };
   } catch {
     return defaultGoal;

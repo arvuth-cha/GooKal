@@ -85,7 +85,7 @@ import {
 import { formatDateDMY, formatDateDMYShort, formatFullThaiDate } from './utils/dateUtils';
 import { GoogleUser, getCurrentUser, logoutUser, getScopedStorageKey, saveUserSession } from './services/authService';
 import { GoogleLoginModal } from './components/auth/GoogleLoginModal';
-import { isOnOrAfterCutoffTimestamp } from './utils/dataCutoffCleanup';
+import { isOnOrAfterCutoffTimestamp, applyHistoryDayCopies } from './utils/dataCutoffCleanup';
 
 
 interface AnalysisResult {
@@ -452,7 +452,9 @@ export default function App() {
           }
         });
 
-        finalHistory = Array.from(historyMap.values()).sort((a, b) => (Number(b.date) || 0) - (Number(a.date) || 0));
+        const sortedMerged = Array.from(historyMap.values()).sort((a, b) => (Number(b.date) || 0) - (Number(a.date) || 0));
+        const { history: copiedMerged } = applyHistoryDayCopies(sortedMerged, combinedDelSet);
+        finalHistory = copiedMerged;
         setHistory(finalHistory);
         persistHistorySafely(finalHistory, [], userToSync.id);
 
@@ -471,7 +473,9 @@ export default function App() {
           } catch {}
         }
       } else {
-        finalHistory = localHistory.filter(h => h && h.id && isOnOrAfterCutoffTimestamp(h.date));
+        const cleanLocal = localHistory.filter(h => h && h.id && isOnOrAfterCutoffTimestamp(h.date));
+        const { history: copiedLocal } = applyHistoryDayCopies(cleanLocal);
+        finalHistory = copiedLocal;
         setHistory(finalHistory);
         persistHistorySafely(finalHistory, [], userToSync.id);
       }
@@ -688,7 +692,8 @@ export default function App() {
               }
             });
 
-            const merged = Array.from(historyMap.values()).sort((a, b) => (Number(b.date) || 0) - (Number(a.date) || 0));
+            const sortedMerged = Array.from(historyMap.values()).sort((a, b) => (Number(b.date) || 0) - (Number(a.date) || 0));
+            const { history: merged } = applyHistoryDayCopies(sortedMerged, combinedDelSet);
             setHistory(merged);
             persistHistorySafely(merged, [], currentGoogleUser.id);
 

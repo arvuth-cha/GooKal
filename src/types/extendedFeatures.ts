@@ -28,6 +28,7 @@ export interface WaterLog {
 export interface WaterDailyGoal {
   targetMl: number; // e.g. 2000 ml
   bottleSizeMl: number; // e.g. 500 ml
+  quickAmounts?: number[]; // customizable quick-add button volumes in ml
 }
 
 export interface WeightRecord {
